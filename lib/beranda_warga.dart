@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
@@ -130,7 +129,7 @@ class _BerandaWargaState extends State<BerandaWarga> {
           ],
         ),
         content: Text(
-          'Anda akan memanggil petugas bernama $namaPetugas.\n\nSistem akan otomatis membagikan koordinat GPS Anda agar petugas tiba dengan akurat.',
+          'Anda akan memanggil petugas bernama $namaPetugas.\n\nSistem akan mengarahkan petugas ke titik Lokasi Rumah yang sudah Anda simpan di tab Peta (bukan lokasi HP saat ini).',
           style: TextStyle(fontSize: 14, height: 1.6, color: Colors.grey[700]),
         ),
         actionsPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -156,31 +155,40 @@ class _BerandaWargaState extends State<BerandaWarga> {
   }
 
   Future<void> _kirimPanggilan(String idPetugas, String namaPetugas) async {
-    bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) {
-      if (mounted) _showSnackBar('Nyalakan GPS/Lokasi HP kamu dulu ya!', const Color(0xFFEF4444), Icons.location_off);
-      return;
-    }
-
-    LocationPermission permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-      if (permission == LocationPermission.denied) {
-        if (mounted) _showSnackBar('Izin lokasi ditolak!', const Color(0xFFEF4444), Icons.error_outline);
-        return;
-      }
-    }
-    if (permission == LocationPermission.deniedForever) {
-      if (mounted) _showSnackBar('Izin lokasi ditolak permanen. Buka pengaturan HP.', const Color(0xFFEF4444), Icons.error_outline);
-      return;
-    }
-
     setState(() => _petugasSedangDiproses = idPetugas);
 
     try {
-      Position posisi = await Geolocator.getCurrentPosition(desiredAccuracy: LocationAccuracy.high, timeLimit: const Duration(seconds: 15));
-      String lokasiWarga = "Titik GPS: ${posisi.latitude}, ${posisi.longitude}";
-      String uidWarga = FirebaseAuth.instance.currentUser!.uid; 
+      String uidWarga = FirebaseAuth.instance.currentUser!.uid;
+      final userSnap = await _database.ref('users/$uidWarga').get();
+
+      if (!userSnap.exists || userSnap.value == null) {
+        if (mounted) {
+          setState(() => _petugasSedangDiproses = null);
+          _showSnackBar('Data pengguna tidak ditemukan.', const Color(0xFFEF4444), Icons.error_outline);
+        }
+        return;
+      }
+
+      Map<dynamic, dynamic> userData = userSnap.value as Map<dynamic, dynamic>;
+      double? latRumah = (userData['lat_rumah'] as num?)?.toDouble();
+      double? lngRumah = (userData['lng_rumah'] as num?)?.toDouble();
+      String patokan = (userData['patokan_rumah'] ?? '').toString().trim();
+
+      if (latRumah == null || lngRumah == null) {
+        if (mounted) {
+          setState(() => _petugasSedangDiproses = null);
+          _showSnackBar(
+            'Lokasi rumah belum diatur! Buka tab Peta untuk mengunci lokasi rumah dulu ya.',
+            const Color(0xFFF59E0B),
+            Icons.location_off_rounded,
+          );
+        }
+        return;
+      }
+
+      String lokasiWarga = patokan.isNotEmpty
+          ? "Lokasi Rumah ($patokan): $latRumah, $lngRumah"
+          : "Lokasi Rumah: $latRumah, $lngRumah";
 
       await _database.ref('panggilan').push().set({
         'id_warga': uidWarga,
@@ -190,12 +198,14 @@ class _BerandaWargaState extends State<BerandaWarga> {
         'nama_petugas': namaPetugas,
         'id_alat': _idAlat,
         'lokasi': lokasiWarga,
-        'lat': posisi.latitude,
-        'lng': posisi.longitude,
-        'pesan': "Tempat sampah sudah penuh, mohon segera diangkut.",
+        'lat': latRumah,
+        'lng': lngRumah,
+        'pesan': patokan.isNotEmpty
+            ? "Tempat sampah penuh (Patokan: $patokan), mohon segera diangkut."
+            : "Tempat sampah sudah penuh, mohon segera diangkut.",
         'waktu': DateTime.now().toString(),
       });
-      
+
       DataSnapshot snapshot = await _database.ref('data_petugas/$idPetugas/fcm_token').get();
       if (snapshot.exists) {
         String tokenPetugas = snapshot.value.toString();
@@ -203,7 +213,7 @@ class _BerandaWargaState extends State<BerandaWarga> {
         http.post(urlAPI, body: {
           'token': tokenPetugas,
           'title': 'Panggilan Penjemputan!',
-          'body': 'Lokasi: $_namaWarga meminta penjemputan sampah.',
+          'body': 'Lokasi Rumah $_namaWarga meminta penjemputan sampah.',
         });
       }
 
@@ -212,12 +222,12 @@ class _BerandaWargaState extends State<BerandaWarga> {
           _petugasSedangDiproses = null;
           _petugasBerhasilDipanggil.add(idPetugas);
         });
-        _showSnackBar('Berhasil! $namaPetugas segera menuju ke lokasimu.', const Color(0xFF059669), Icons.check_circle_outline);
+        _showSnackBar('Berhasil! $namaPetugas segera menuju ke lokasi rumah Anda.', const Color(0xFF059669), Icons.check_circle_outline);
       }
     } catch (e) {
       if (mounted) {
         setState(() => _petugasSedangDiproses = null);
-        _showSnackBar('Gagal mengirim data / GPS lambat mencari titik.', const Color(0xFFEF4444), Icons.wifi_off);
+        _showSnackBar('Gagal mengirim panggilan. Periksa koneksi internet.', const Color(0xFFEF4444), Icons.wifi_off);
       }
     }
   }
