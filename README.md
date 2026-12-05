@@ -13,7 +13,7 @@ Penumpukan sampah yang tidak terpantau sering menyebabkan tempat sampah meluap s
 * **Push Notification Terkendali (FCM):** Mengirim peringatan ke petugas saat kondisi kritis (penuh) atau saat ada panggilan warga tanpa menimbulkan spam notifikasi.
 * **Location Pinning Berbasis Node ID:** Mengikat koordinat lokasi secara tetap pada masing-masing Node ID perangkat lengkap dengan perhitungan jarak dan rute mandiri.
 * **Dashboard Admin Web:** Pengelolaan data warga, petugas lapangan, serta sinkronisasi pengiriman notifikasi.
-* *[Tambahkan fitur baru dari update kemarin di sini jika ada]*
+
 
 ## Teknologi yang Digunakan
 * **Mobile App:** Flutter (Dart)
